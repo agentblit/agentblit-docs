@@ -1,3 +1,3 @@
 {
-  "pages": ["index", "chat", "channels", "connectors"]
+  "pages": ["index", "chat", "voice", "channels", "connectors"]
 }
