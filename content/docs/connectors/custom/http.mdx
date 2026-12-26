@@ -19,7 +19,7 @@ AgentBlit always appends fixed paths under your base URL:
 | Endpoint | Method | Required | Auth |
 | --- | --- | --- | --- |
 | `/api/1.0/tools/list` | `GET` | Yes | `X-API-Key` |
-| `/api/1.0/tools/call` | `POST` | Yes | `X-API-Key` |
+| `/api/1.0/tools/call` | `POST` | Yes | `X-API-Key`, plus the [user access token](#user-access-token) when the app sends one |
 | `/api/1.0/resources/read` | `GET` | Only if tools declare UI | `X-API-Key` |
 
 The [appointment-connector](https://github.com/agentblit/appointment-connector) project is a full reference implementation of this contract.
@@ -37,10 +37,65 @@ X-API-Key: <connector-api-key>
 | Endpoint | Header |
 | --- | --- |
 | `tools/list` | Required (also used to verify the key on connect/reconnect) |
-| `tools/call` | Required |
+| `tools/call` | Required, with an optional `Authorization: Bearer` [user access token](#user-access-token) |
 | `resources/read` | Required |
 
 Issue API keys from your connector dashboard. Use the key as your tenancy key (config, bookings, etc.). Return HTTP `401` when the key is missing or invalid.
+
+---
+
+## User access token
+
+The API key identifies the agent connection, not the person using it. If your tools act on behalf of a signed-in user, your app can pass that user's access token. AgentBlit forwards it on `tools/call`, next to the API key:
+
+```http
+X-API-Key: <connector-api-key>
+Authorization: Bearer <user-access-token>
+```
+
+### Send the token from your app
+
+Pass a callback to the AgentBlit SDK. It runs before every tool request, including retries after `elicitation_required`, so it can return a refreshed token.
+
+TypeScript (`agentblit` 0.1.30 or newer):
+
+```ts
+const agent = new Agent({
+  apiKey: llmApiKey,
+  agentblitApiKey,
+  getAccessToken: async () => auth.getAccessToken(),
+});
+```
+
+Python (`agentblit` 0.1.5 or newer):
+
+```python
+async def get_access_token() -> str | None:
+    return await auth.get_access_token()
+
+agent = Agent(
+    api_key=llm_api_key,
+    agentblit_api_key=agentblit_api_key,
+    get_access_token=get_access_token,
+)
+```
+
+### Use the token in your connector
+
+1. Read the `Authorization` header on `tools/call`. It is never part of the tool arguments.
+2. Validate the token as your API normally does: signature, issuer, audience and expiry.
+3. Act as that user, or use the token to call your own API.
+
+Things to know:
+
+- **The token can be missing.** AgentBlit's hosted chat, chat v2 custom UIs and MCP App iframes don't send one. If a tool needs a user, return an `error` on the result row, such as "Sign in to use this tool".
+- **Only `tools/call` receives it.** `tools/list` and `resources/read` use the API key alone.
+- **Every HTTP and code connector the agent calls receives it.** Only add connectors you trust with your users' tokens.
+- **Don't log or return it.** Tool results are stored in the conversation.
+
+Code connectors built in Connector Studio read the same token as `ctx.accessToken` in the tool handler. MCP and native connectors never receive it.
+
+`X-API-Key` is still sent to every HTTP connector and is required to connect one. It is deprecated as the way to authenticate a user's tool calls, so prefer the access token for that.
 
 ---
 
@@ -456,7 +511,7 @@ Optional fields:
 
 **`POST /api/1.0/tools/call`**
 
-Executes one or more tool calls and returns results keyed by `tool_call_id`.
+Executes one or more tool calls and returns results keyed by `tool_call_id`. When the app supplies a [user access token](#user-access-token), the request also has an `Authorization: Bearer` header.
 
 **Request**
 
