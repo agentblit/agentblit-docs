@@ -41,6 +41,7 @@ Base: `{API_BASE}/api/v2/agents/{agentId}`
 | `GET` | `/threads` | List threads |
 | `GET` | `/threads/{threadId}/messages` | Load UI messages for a thread |
 | `DELETE` | `/threads/{threadId}` | Delete a thread |
+| `POST` | `/session` | Exchange a sign-in code for a token |
 | `POST` | `/files/upload` | Presign uploads → then `PUT` to each `uploadUrl` |
 | `POST` | `/threads/{threadId}/apps/bridge` | MCP App iframe host (`full/` only) |
 
@@ -49,6 +50,8 @@ Base: `{API_BASE}/api/v2/agents/{agentId}`
 ```http
 POST {API_BASE}/api/v2/agents/{agentId}/chat
 Content-Type: application/json
+X-Agentblit-User: <visitor-id>       # public agents
+Authorization: Bearer <token>        # agents that need sign-in
 
 {
   "id": "<thread-id>",
@@ -71,7 +74,79 @@ sendAutomaticallyWhen: ({ messages }) =>
   lastAssistantMessageIsCompleteWithToolCalls({ messages }),
 ```
 
-5. Optional header `X-Agentblit-User: <end-user-id>` scopes threads per end user. CORS is open for custom UIs today.
+5. **Identify the visitor on every request.** Public agents need `X-Agentblit-User`; other agents need a sign-in token. See [Access](#access).
+
+---
+
+## Access
+
+### Allowed origins
+
+Browsers can call the API only from an allowed origin. In the console, open your agent, go to **Channels → Chat template → Manage**, and add your site under **Allowed origins**, for example `https://app.example.com` or `http://localhost:3001`. Enter the scheme, host and port, without a path.
+
+The agent's hosted chat page and apps deployed from the same workspace are always allowed.
+
+A CORS error in the browser console usually means the origin is missing.
+
+### Public agents
+
+When **Who can chat** is **Anyone with the link**, no sign-in is needed. Create one random id per visitor, keep it, and send it as `X-Agentblit-User` on every request:
+
+```ts
+function visitorId(): string {
+  let id = localStorage.getItem("agentblit_visitor");
+  if (!id) {
+    id = crypto.randomUUID();
+    localStorage.setItem("agentblit_visitor", id);
+  }
+  return id;
+}
+
+const headers = () => ({ "X-Agentblit-User": visitorId() });
+```
+
+Threads belong to this id. Without it, each request counts as a new visitor and the second message fails with `403 Thread belongs to another user`.
+
+The id is not proof of who someone is. If chats are private, require sign-in instead.
+
+### Agents that need sign-in
+
+When **Who can chat** is **Signed-in users** or **Allowlist**, visitors sign in with their Agentblit account and your UI sends a token.
+
+1. With no token, or on a `401`, clear the old token and redirect the page:
+
+```ts
+const url = new URL(`${API_BASE}/chat/authorize`);
+url.searchParams.set("agent_id", agentId);
+url.searchParams.set("origin", window.location.origin);
+window.location.assign(url);
+```
+
+2. After sign-in, the browser returns to `/auth/chat/callback?code=...` on your site. Add that page and exchange the code:
+
+```ts
+const res = await fetch(`${API_BASE}/api/v2/agents/${agentId}/session`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ code }),
+});
+const { token } = await res.json();
+sessionStorage.setItem("agentblit_token", token);
+```
+
+A code works once and expires after 60 seconds. React Strict Mode runs effects twice in development, so make sure you send it only once.
+
+3. Send the token on every request, including threads and uploads:
+
+```ts
+const headers = () => ({
+  Authorization: `Bearer ${sessionStorage.getItem("agentblit_token")}`,
+});
+```
+
+Tokens last 7 days. A `403` means the account is not on the agent's allowlist, so let the visitor sign in with another one.
+
+Source: [`full/src/lib/auth.ts`](https://github.com/agentblit/agentblit-chat-examples/blob/main/full/src/lib/auth.ts).
 
 ---
 
@@ -98,7 +173,7 @@ import { useMemo } from "react";
 export function Chat({ chatUrl }: { chatUrl: string }) {
   const threadId = useMemo(() => generateId(), []);
   const transport = useMemo(
-    () => new DefaultChatTransport({ api: chatUrl }),
+    () => new DefaultChatTransport({ api: chatUrl, headers }), // headers from Access
     [chatUrl],
   );
 
@@ -222,9 +297,10 @@ Copy this order:
 1. Clone [agentblit-chat-examples](https://github.com/agentblit/agentblit-chat-examples) and run `simplest/`.
 2. Wire `DefaultChatTransport` → `POST /api/v2/agents/{agentId}/chat`.
 3. Set `useChat` `id` + `sendAutomaticallyWhen` as above.
-4. Render `message.parts` (`text`, tool parts, later `file`).
-5. Implement approval Allow / Deny via `addToolApprovalResponse`.
-6. Only then add threads, uploads, elicitation, or MCP Apps from `full/`.
+4. Send `X-Agentblit-User` or a sign-in token on every request, and add your origin under Allowed origins.
+5. Render `message.parts` (`text`, tool parts, later `file`).
+6. Implement approval Allow / Deny via `addToolApprovalResponse`.
+7. Only then add threads, uploads, elicitation, or MCP Apps from `full/`.
 
 **Do not:**
 
