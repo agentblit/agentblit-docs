@@ -282,7 +282,7 @@ POST {API_BASE}/api/v2/agents/{agentId}/threads/{threadId}/apps/bridge
 
 Bridge methods: `tools/call`, `resources/read`, `ui/update-model-context`. Your UI handles the other messages itself:
 
-- `ui/message`: send its text as a user message with `sendMessage`, only after the user has clicked in the app.
+- `ui/message`: send its text as a user message with `sendMessage`, only after the user has clicked in the app. If the agent is still answering, or an approval or question is open, keep the message and send it when that is finished. Sending earlier returns HTTP `409`.
 - `ui/update-model-context`: store it through the bridge. Do not start a turn for it.
 - If `tools/call` returns HTTP `409` with `approval_required: true`, ask the user. Call again with `approved: true` if they allow it, or answer the app with a JSON-RPC error if they do not.
 

@@ -625,8 +625,8 @@ AgentBlit follows the [MCP Apps specification (2026-01-26)](https://github.com/m
 
 | Method | What it does |
 | --- | --- |
-| `tools/call` | Runs a tool of the same connector. Tools set to `needs_approval` ask the user first; `blocked` tools are refused. |
-| `ui/message` | Posts a user message to the chat, and the agent answers it. Works only after the user clicks in the app. |
+| `tools/call` | Runs a tool of the same connector. If the tool sets `_meta.ui.visibility`, it must include `"app"`. Tools set to `needs_approval` ask the user first; `blocked` tools are refused. |
+| `ui/message` | Posts a user message to the chat, and the agent answers it. Text content only, up to 4,000 characters. Works only after the user clicks in the app. |
 | `ui/update-model-context` | Stores state for the agent's next answer. Each call replaces the last one. It does **not** make the agent answer. |
 | `ui/open-link` | Opens an `http(s)` URL in a new tab after a click. |
 | `resources/read` | Reads another `ui://` resource of the same connector. |
