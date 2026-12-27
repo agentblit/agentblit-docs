@@ -621,6 +621,18 @@ Requirements:
 
 The HTML should use the MCP Apps bridge (`postMessage` JSON-RPC) so the iframe can call tools through AgentBlit (`tools/call`) instead of calling your connector directly. Keep `connectDomains` empty unless the app must fetch external origins.
 
+AgentBlit follows the [MCP Apps specification (2026-01-26)](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx), so apps built with the official `@modelcontextprotocol/ext-apps` SDK work. The app can send:
+
+| Method | What it does |
+| --- | --- |
+| `tools/call` | Runs a tool of the same connector. If the tool sets `_meta.ui.visibility`, it must include `"app"`. Tools set to `needs_approval` ask the user first; `blocked` tools are refused. |
+| `ui/message` | Posts a user message to the chat, and the agent answers it. Text content only, up to 4,000 characters. Works only after the user clicks in the app. |
+| `ui/update-model-context` | Stores state for the agent's next answer. Each call replaces the last one from the same app; other apps in the chat keep theirs. It does **not** make the agent answer. |
+| `ui/open-link` | Opens an `http(s)` URL in a new tab after a click. |
+| `resources/read` | Reads another `ui://` resource of the same connector. |
+
+To continue the conversation after the user finishes, send `ui/update-model-context` with the details, wait for the reply, then send `ui/message`. AgentBlit shows apps inline only.
+
 ### 4. Deploy on a public URL
 
 Host the endpoints on an **HTTPS URL** reachable from the internet (for example `https://your-service.example.com`). AgentBlit will call:
