@@ -205,7 +205,11 @@ Source: [`full/src/components/message.tsx`](https://github.com/agentblit/agentbl
 POST {API_BASE}/api/v2/agents/{agentId}/threads/{threadId}/apps/bridge
 ```
 
-Bridge methods used by the iframe: `tools/call`, `resources/read`, `ui/update-model-context`.
+Bridge methods: `tools/call`, `resources/read`, `ui/update-model-context`. Your UI handles the other messages itself:
+
+- `ui/message`: send its text as a user message with `sendMessage`, only after the user has clicked in the app.
+- `ui/update-model-context`: store it through the bridge. Do not start a turn for it.
+- If `tools/call` returns HTTP `409` with `approval_required: true`, ask the user. Call again with `approved: true` if they allow it, or answer the app with a JSON-RPC error if they do not.
 
 See the `full/` README for the intended host shape. Skip this until you need interactive MCP App UIs.
 
