@@ -326,6 +326,75 @@ See the `full/` README for the intended host shape. Skip this until you need int
 
 ---
 
+## Step 6 — Human handoff (optional)
+
+Needed when the agent has [Human handoff](/docs/human-handoff) turned on. While a person has the conversation:
+
+- `POST /chat` saves the user's message, but the AI does not answer. The stream has **no assistant text**, only a `data-handoff` part. Don't show this as an error or an empty reply.
+- The person's replies are not streamed. Fetch them from `GET /threads/{threadId}/messages`.
+
+That endpoint returns the current state next to `messages`:
+
+```ts
+type Handoff = {
+  status: "waiting" | "active"; // active: a person has joined
+  human_name: string | null; // set when active
+} | null; // null: the AI is answering
+```
+
+**1. Notice the handoff.** A handoff starts when the `handoff_to_human` tool finishes. For messages sent after that, `data-handoff` carries the state above. It is transient, so read it in `onData`. It is not in `messages`.
+
+```ts
+const [handoff, setHandoff] = useState<Handoff>(initialHandoff); // from GET messages
+
+const { messages, setMessages, status } = useChat({
+  // ...same options as Step 1
+  onData: (part) => {
+    if (part.type === "data-handoff") setHandoff(part.data as Handoff);
+  },
+  onFinish: ({ message }) => {
+    const handedOff = message.parts.some(
+      (part) =>
+        isToolUIPart(part) &&
+        getToolName(part) === "handoff_to_human" &&
+        part.state === "output-available",
+    );
+    if (handedOff) setHandoff((now) => now ?? { status: "waiting", human_name: null });
+  },
+});
+```
+
+`isToolUIPart` and `getToolName` come from `ai`.
+
+**2. Poll while it is open.** Every 3 seconds is enough. Replace the messages only when no request is running, and stop when `handoff` is `null`.
+
+```ts
+const statusRef = useRef(status);
+useEffect(() => {
+  statusRef.current = status;
+}, [status]);
+
+const inHandoff = handoff !== null;
+useEffect(() => {
+  if (!inHandoff) return;
+  const timer = setInterval(async () => {
+    if (statusRef.current !== "ready") return;
+    const res = await fetch(`${API_BASE}/api/v2/agents/${agentId}/threads/${threadId}/messages`, {
+      headers: headers(),
+    });
+    if (!res.ok || statusRef.current !== "ready") return;
+    const data = await res.json();
+    setMessages(data.messages);
+    setHandoff(data.handoff);
+  }, 3000);
+  return () => clearInterval(timer);
+}, [inHandoff, threadId, setMessages]);
+```
+
+**3. Show who is talking.** A person's reply is an `assistant` message with a `data-human-agent` part. Show `part.data.name` above its text. You can also hide the `handoff_to_human` tool part and show a line such as "Waiting for a teammate" from `handoff.status`.
+
+---
+
 ## Checklist for implementers / AI agents
 
 Copy this order:
@@ -337,6 +406,7 @@ Copy this order:
 5. Render `message.parts` (`text`, tool parts, later `file`).
 6. Implement approval Allow / Deny via `addToolApprovalResponse`.
 7. Only then add threads, uploads, elicitation, or MCP Apps from `full/`.
+8. If the agent uses human handoff, add Step 6. The examples repo does not cover it yet.
 
 **Do not:**
 

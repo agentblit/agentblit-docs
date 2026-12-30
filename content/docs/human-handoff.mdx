@@ -1,0 +1,54 @@
+---
+title: Human handoff
+description: Let an agent pass a conversation to a person, who replies in the same chat from the AgentBlit console
+---
+
+When an agent can't help, it can hand the conversation to you. The user stays in the same chat. You reply from the **Inbox** in the console, then give the conversation back to the AI.
+
+It works in web chat (hosted and embedded), [custom chat UIs](/docs/chat/custom-ui#step-6--human-handoff-optional), [Slack](/docs/channels/slack), [WhatsApp](/docs/channels/whatsapp) and [Telegram](/docs/channels/telegram). Voice calls can't be handed off.
+
+## Turn it on
+
+1. Open the agent and go to **Capabilities**.
+2. Turn on **Human handoff**.
+3. Fill in the settings below.
+4. Click **Publish**. Until then, only the draft can hand off.
+
+| Setting | What it does |
+| --- | --- |
+| **When to hand off** | Tells the agent when to pass a chat on, for example `Hand off when the user asks for a person or wants a refund over $100.` |
+| **Return to the AI after** | How long a user can wait for a reply before the AI takes over again: 5 minutes to 24 hours. The default is 15 minutes. |
+| **Message when no one replies** | What the user sees when that happens. Leave it blank for a standard message. |
+
+## What happens
+
+1. The agent hands off with a short reason and tells the user that a teammate will reply.
+2. The conversation appears in **Inbox** in the console sidebar. The user's messages are saved, and the AI stays silent.
+3. You reply. The user sees your message in the same chat, under your name.
+4. You click **Return to AI**. The user sees `You're back with the AI assistant.` The AI answers their next message and knows what you both said.
+
+## Reply from the Inbox
+
+Only the workspace owner can open the Inbox and reply.
+
+<Callout type="warn">
+  The Inbox count in the sidebar is the only alert. There are no emails or push notifications, so keep the console open while you expect handoffs.
+</Callout>
+
+- **Take over** tells the user you have joined and stops the timeout. Sending a reply does the same.
+- **Return to AI** ends the handoff. You can use it without replying.
+- **Closed** lists finished handoffs with their messages.
+
+Replies are text only. If you see `The agent is finishing its message`, wait a moment and send again.
+
+## If no one replies
+
+The clock starts when the agent hands off. Taking over or replying stops it. It starts again when the user sends a new message, so it also covers a conversation you stopped answering. More messages from the user don't extend the wait.
+
+When the time runs out, the user gets the **Message when no one replies**, and the AI answers from their next message.
+
+## In Slack, WhatsApp and Telegram
+
+- Your replies start with your name: `Priya: Your refund is on its way.`
+- If the user sends `/new` or `/reset`, the handoff ends and a new conversation starts.
+- If the provider rejects your reply, the Inbox shows the error and doesn't save the message. For example, WhatsApp only allows free-form replies within 24 hours of the user's last message.
