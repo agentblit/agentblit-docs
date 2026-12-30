@@ -20,7 +20,8 @@ Clone and run the public examples first. Copy from them; do not re-derive the co
 git clone https://github.com/agentblit/agentblit-chat-examples.git
 cd agentblit-chat-examples/simplest
 cp .env.example .env.local
-# set NEXT_PUBLIC_AGENTBLIT_AGENT_ID
+# set NEXT_PUBLIC_AGENTBLIT_AGENT_ID and AGENTBLIT_CHAT_SECRET
+# add the same secret to the agent, see Access below
 # optional: NEXT_PUBLIC_AGENTBLIT_API_BASE=http://localhost:3000
 pnpm install && pnpm dev
 ```
@@ -41,7 +42,6 @@ Base: `{API_BASE}/api/v2/agents/{agentId}`
 | `GET` | `/threads` | List threads |
 | `GET` | `/threads/{threadId}/messages` | Load UI messages for a thread |
 | `DELETE` | `/threads/{threadId}` | Delete a thread |
-| `POST` | `/session` | Exchange a sign-in code for a token |
 | `POST` | `/files/upload` | Presign uploads → then `PUT` to each `uploadUrl` |
 | `POST` | `/threads/{threadId}/apps/bridge` | MCP App iframe host (`full/` only) |
 
@@ -50,8 +50,7 @@ Base: `{API_BASE}/api/v2/agents/{agentId}`
 ```http
 POST {API_BASE}/api/v2/agents/{agentId}/chat
 Content-Type: application/json
-X-Agentblit-User: <visitor-id>       # public agents
-Authorization: Bearer <token>        # agents that need sign-in
+Authorization: Bearer <token>
 
 {
   "id": "<thread-id>",
@@ -74,79 +73,114 @@ sendAutomaticallyWhen: ({ messages }) =>
   lastAssistantMessageIsCompleteWithToolCalls({ messages }),
 ```
 
-5. **Identify the visitor on every request.** Public agents need `X-Agentblit-User`; other agents need a sign-in token. See [Access](#access).
+5. **Send a bearer token on every request.** Your backend signs it for the current user. See [Access](#access).
 
 ---
 
 ## Access
 
-### Allowed origins
+Every request needs `Authorization: Bearer <token>`. The token is a JWT that your own backend signs for the current user. If your app already gives signed-in users a JWT with the claims below, send that one.
 
-Browsers can call the API only from an allowed origin. In the console, open your agent, go to **Channels → Chat template → Manage**, and add your site under **Allowed origins**, for example `https://app.example.com` or `http://localhost:3001`. Enter the scheme, host and port, without a path.
+Your UI can run on any domain. There is no list of allowed sites to maintain.
 
-The agent's hosted chat page and apps deployed from the same workspace are always allowed.
+### 1. Add your key
 
-A CORS error in the browser console usually means the origin is missing.
+In the console, open your agent, go to **Channels → Chat template → Manage → Custom UI**, and add the key that verifies your tokens under **Token verification**:
 
-### Public agents
+| Key type | Your backend signs with | Algorithms |
+| --- | --- | --- |
+| **Public key** | The matching private key, which never leaves your server | RS256, ES256, EdDSA and similar |
+| **Shared secret** | The same secret | HS256, HS384, HS512 |
 
-When **Who can chat** is **Anyone with the link**, no sign-in is needed. Create one random id per visitor, keep it, and send it as `X-Agentblit-User` on every request:
+Paste public keys in PEM format, starting with `-----BEGIN PUBLIC KEY-----`. For a shared secret, use a long random value, such as the output of `openssl rand -base64 32`. Anyone who guesses it can sign in as any of your users.
+
+An agent can have two keys. To replace one without downtime, add the new key, switch your backend to it, then remove the old key once its tokens have expired.
+
+### 2. Sign a token on your backend
+
+| Claim | Required | Purpose |
+| --- | --- | --- |
+| `sub` | Yes | Stable id of the user, up to 124 characters, with no spaces at the start or end |
+| `exp` | Yes | Expiry time. Keep it short, such as one hour |
+| `name` | No | Name shown for the user. `email` is used if there is no `name` |
+
+The agent comes from the URL, so the token does not need an agent id.
 
 ```ts
-function visitorId(): string {
-  let id = localStorage.getItem("agentblit_visitor");
-  if (!id) {
-    id = crypto.randomUUID();
-    localStorage.setItem("agentblit_visitor", id);
+// app/api/chat-token/route.ts
+import { SignJWT } from "jose";
+
+export async function POST() {
+  const user = await getCurrentUser(); // your own sign-in check
+  if (!user) return Response.json({ error: "Sign in required" }, { status: 401 });
+
+  const token = await new SignJWT({ name: user.name })
+    .setProtectedHeader({ alg: "HS256" })
+    .setSubject(user.id)
+    .setExpirationTime("1h")
+    .sign(new TextEncoder().encode(process.env.AGENTBLIT_CHAT_SECRET));
+
+  return Response.json({ token });
+}
+```
+
+Never sign tokens in the browser, and never put the secret or private key in a variable the browser can read, such as `NEXT_PUBLIC_*`.
+
+### 3. Send it on every request
+
+This `fetch` adds the token and gets a new one when it expires. Use it for chat, threads and uploads:
+
+```ts
+let token: Promise<string> | null = null;
+
+async function requestToken(): Promise<string> {
+  const res = await fetch("/api/chat-token", { method: "POST" });
+  const data = (await res.json()) as { token?: string; error?: string };
+  if (!res.ok || !data.token) {
+    throw new Error(data.error ?? "Could not get a chat token");
   }
-  return id;
+  return data.token;
 }
 
-const headers = () => ({ "X-Agentblit-User": visitorId() });
+function currentToken(): Promise<string> {
+  token ??= requestToken().catch((error) => {
+    token = null; // try again on the next request
+    throw error;
+  });
+  return token;
+}
+
+/** `fetch` for Agentblit: adds the bearer token and renews it once on a 401. */
+export async function chatFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  const send = async () => {
+    const headers = new Headers(init?.headers);
+    headers.set("Authorization", `Bearer ${await currentToken()}`);
+    return fetch(input, { ...init, headers });
+  };
+
+  const res = await send();
+  if (res.status !== 401) return res;
+  token = null;
+  return send();
+}
 ```
 
-Threads belong to this id. Without it, each request counts as a new visitor and the second message fails with `403 Thread belongs to another user`.
+A `401` that remains after a new token means no key on the agent matches, or `sub` or `exp` is missing.
 
-The id is not proof of who someone is. If chats are private, require sign-in instead.
+### Who the user is
 
-### Agents that need sign-in
+- Chats belong to `sub`. A user sees only their own, and using someone else's thread id returns `403`.
+- Long-term memory also belongs to `sub`, and is shared by all agents in the workspace. The same `sub` must mean the same person in each of them.
+- **Who can chat** does not apply to your tokens. It covers the hosted chat and embed. Your backend decides who gets a token.
 
-When **Who can chat** is **Signed-in users** or **Allowlist**, visitors sign in with their Agentblit account and your UI sends a token.
+For visitors who are not signed in, create a random id on your backend, keep it in an `HttpOnly` cookie and use it as `sub`. The [examples](https://github.com/agentblit/agentblit-chat-examples) do this.
 
-1. With no token, or on a `401`, clear the old token and redirect the page:
+### Moving from the old access methods
 
-```ts
-const url = new URL(`${API_BASE}/chat/authorize`);
-url.searchParams.set("agent_id", agentId);
-url.searchParams.set("origin", window.location.origin);
-window.location.assign(url);
-```
-
-2. After sign-in, the browser returns to `/auth/chat/callback?code=...` on your site. Add that page and exchange the code:
-
-```ts
-const res = await fetch(`${API_BASE}/api/v2/agents/${agentId}/session`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({ code }),
-});
-const { token } = await res.json();
-sessionStorage.setItem("agentblit_token", token);
-```
-
-A code works once and expires after 60 seconds. React Strict Mode runs effects twice in development, so make sure you send it only once.
-
-3. Send the token on every request, including threads and uploads:
-
-```ts
-const headers = () => ({
-  Authorization: `Bearer ${sessionStorage.getItem("agentblit_token")}`,
-});
-```
-
-Tokens last 7 days. A `403` means the account is not on the agent's allowlist, so let the visitor sign in with another one.
-
-Source: [`full/src/lib/auth.ts`](https://github.com/agentblit/agentblit-chat-examples/blob/main/full/src/lib/auth.ts).
+The `X-Agentblit-User` header, **Allowed origins** and Agentblit sign-in through `/chat/authorize` and `/session` no longer work for custom UIs. Add a key and send your own token instead. Earlier chats stay with their old ids, so they do not appear for the new `sub`.
 
 ---
 
@@ -173,7 +207,7 @@ import { useMemo } from "react";
 export function Chat({ chatUrl }: { chatUrl: string }) {
   const threadId = useMemo(() => generateId(), []);
   const transport = useMemo(
-    () => new DefaultChatTransport({ api: chatUrl, headers }), // headers from Access
+    () => new DefaultChatTransport({ api: chatUrl, fetch: chatFetch }), // from Access
     [chatUrl],
   );
 
@@ -248,6 +282,8 @@ Limits (server-enforced): up to **5** files, **10 MB** each. Images, PDF, and te
 
 Source: [`full/src/lib/upload.ts`](https://github.com/agentblit/agentblit-chat-examples/blob/main/full/src/lib/upload.ts).
 
+File links work for 24 hours. Loading a thread's messages returns fresh ones, so do not store the links yourself. A message can attach only a working link from this upload endpoint; anything else returns `400`.
+
 Computer screenshots from tools arrive as normal assistant **`file`** parts when the tool sets `share_with_user`. Render `part.type === "file"` like any other attachment. Ignore markdown images that use a fake `attachment:` URL.
 
 ---
@@ -297,7 +333,7 @@ Copy this order:
 1. Clone [agentblit-chat-examples](https://github.com/agentblit/agentblit-chat-examples) and run `simplest/`.
 2. Wire `DefaultChatTransport` → `POST /api/v2/agents/{agentId}/chat`.
 3. Set `useChat` `id` + `sendAutomaticallyWhen` as above.
-4. Send `X-Agentblit-User` or a sign-in token on every request, and add your origin under Allowed origins.
+4. Add a backend route that signs a token for the current user, send it on every request, and add its key to the agent.
 5. Render `message.parts` (`text`, tool parts, later `file`).
 6. Implement approval Allow / Deny via `addToolApprovalResponse`.
 7. Only then add threads, uploads, elicitation, or MCP Apps from `full/`.
@@ -307,4 +343,5 @@ Copy this order:
 - Call chat v1 (`/api/agents/.../chat`) for new UIs.
 - Send OpenAI `messages` / `tool_calls` payloads to v2.
 - Rebuild LLM memory on the client.
+- Sign tokens in the browser or expose the signing key.
 - Skip `sendAutomaticallyWhen` if you support approvals or elicitation.
