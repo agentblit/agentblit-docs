@@ -88,7 +88,7 @@ agent = Agent(
 
 Things to know:
 
-- **The token can be missing.** AgentBlit's hosted chat, chat v2 custom UIs and MCP App iframes don't send one. If a tool needs a user, return an `error` on the result row, such as "Sign in to use this tool".
+- **The token can be missing.** AgentBlit's hosted chat, chat v2 custom UIs and MCP App iframes don't pass one on. The bearer token a custom UI sends only identifies the user to AgentBlit. If a tool needs a user, return an `error` on the result row, such as "Sign in to use this tool".
 - **Only `tools/call` receives it.** `tools/list` and `resources/read` use the API key alone.
 - **Every HTTP and code connector the agent calls receives it.** Only add connectors you trust with your users' tokens.
 - **Don't log or return it.** Tool results are stored in the conversation.
